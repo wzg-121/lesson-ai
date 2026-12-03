@@ -17,3 +17,8 @@ logs/
 ### OS ###
 .DS_Store
 Thumbs.db
+
+# 运行态文件
+.app.pid
+app.err
+*.err
