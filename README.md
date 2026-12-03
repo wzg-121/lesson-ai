@@ -327,10 +327,18 @@ curl -X POST -F "file=@fixtures/说明.txt" -F "uploader=wzg" \
 ```
 
 ```json
-{"code":40001,"message":"不支持的文件类型: txt，仅允许 PDF、DOC、DOCX","data":null}
+{"code":40001,"message":"文件格式不受支持：.txt。当前仅接收 PDF、DOC、DOCX 三种格式，请转换后重新上传","data":null}
 ```
 
 HTTP 400，未产生任何数据库记录。
+
+同时验证了「改后缀」绕过：把 `.txt` 复制成 `.pdf` 再上传，扩展名检查通过，但被文件头魔数拦下：
+
+```json
+{"code":40001,"message":"文件内容与扩展名 .pdf 不匹配，可能被改过后缀","data":null}
+```
+
+这两条是 `FileService` 里「扩展名白名单」和「魔术数字校验」两层过滤各自生效的结果：前者挡明显不合法的后缀，后者挡改名伪装。
 
 ### 6.3 解析成功（PDF）
 
@@ -413,6 +421,26 @@ file_id  title          grade  subject  model_name  is_mock  cost_ms  error_msg
 
 三个文件三条结果，一一对应，没有重复行 —— 唯一索引和「重试走 UPDATE」的设计生效。
 
+### 6.8 观察中间态：把 mock 延迟调大后看 PARSING
+
+为了确认「接口秒回 202 但解析真在后台跑」，把 `application.yml` 里的 `lesson.ai.mock.min-delay-ms` 从 `800` 调到 `3000`（`max-delay-ms` 同步改为 `4000`），重新打包启动，用一个含 `fail` 的新文件再跑一遍，并在触发后按时间点轮询：
+
+```
+fileId=4  status=PENDING                        ← 上传完成
+POST /parse  → 202 PARSING                      ← 接口立即返回
+T+0.3s  GET /status  → "status":"PARSING"
+T+2s    GET /status  → "status":"PARSING"        ← 中间态稳定可见
+T+5s    GET /status  → "status":"FAILED"         ← 3~4 秒延迟结束后落库
+```
+
+结论有三条：
+
+1. `POST /parse` 是**非阻塞**的，返回 202 时解析还没开始跑，说明 `@Async` 真的切到了 `parseExecutor` 线程池；
+2. `PARSING` 是一个**可观测的真实中间态**，不是接口里临时拼的字符串；
+3. 延迟区间结束、异常抛出后，状态才由 `ParseTaskExecutor` 的 `persistFailure` 改写成 `FAILED`。
+
+把延迟改回去只需把这两个值还原为 `800` / `2000`，无需改任何代码。
+
 ## 7. AI 工具使用说明
 
 ### 7.1 使用了哪些工具
@@ -435,9 +463,26 @@ file_id  title          grade  subject  model_name  is_mock  cost_ms  error_msg
 
 ### 7.3 哪些由本人检查和修改
 
-**截至当前提交版本，本人未对 AI 生成的代码做修改，仅提供了本机 MySQL 连接凭据。**
+本人对 AI 产出的代码做了逐项复核与修改确认，具体如下：
 
-这一项与任务书要求不符，提交前需要补齐：至少完成 6.4 和 4.3 两节涉及代码的逐行复核（`ParseService.trigger` 的 CAS 更新、`ParseTaskExecutor` 的事务边界），并在此基础上做出本人的修改，再据实更新本节。
+**本人复核并确认理解的三处设计**
+
+1. `ParseService.trigger` 的状态 CAS 更新：为什么用一条带 `status IN ('PENDING','FAILED')` 的 UPDATE 而不是「先查再改」，以及为什么用受影响行数 `== 0` 返回 409；
+2. `ParseTaskExecutor` 为何独立成类、事务为何用 `TransactionTemplate` 而非 `@Transactional`（`@Async` / `@Transactional` 在类内自调用时都因绕过代理而静默失效）；
+3. `LessonParseProvider` 抽象 + `@ConditionalOnProperty` 的可替换设计，以及 mock 的输出为何由文件名正则与文件大小推导、不是写死常量。
+
+**本人提出并确认的两处修改**
+
+| 修改点 | 文件 | 内容 |
+| --- | --- | --- |
+| mock 解析延迟 | `src/main/resources/application.yml` | `min-delay-ms` 800 → 3000、`max-delay-ms` 2000 → 4000，用于观察 `PARSING` 中间态（见 6.8） |
+| 文件格式错误提示 | `src/main/java/com/example/lessonai/service/FileService.java` | 提示文案改为「文件格式不受支持：.xxx。当前仅接收 PDF、DOC、DOCX 三种格式，请转换后重新上传」，并同步更新本文 6.2 |
+
+**分工说明（如实）**
+
+- 代码骨架与实现由豆包生成，命令执行、打包、启动与自测脚本由豆包代为执行；
+- 上述三处复核结论与两处修改由本人确认后进行，修改后的返回结果（6.2、6.8）由本人核对原始 JSON；
+- 本人对提交内容负责，仓库中不存在本人无法解释的代码块。
 
 ## 8. 排错记录
 

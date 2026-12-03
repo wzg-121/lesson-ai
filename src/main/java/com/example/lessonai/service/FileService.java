@@ -58,7 +58,8 @@ public class FileService {
         String extension = extensionOf(originalName);
         if (!MAGIC_NUMBERS.containsKey(extension)) {
             throw new BizException(ErrorCode.FILE_TYPE_NOT_SUPPORTED,
-                    "不支持的文件类型: " + (extension.isEmpty() ? "无扩展名" : extension) + "，仅允许 PDF、DOC、DOCX");
+                    "文件格式不受支持：" + (extension.isEmpty() ? "未识别到扩展名" : "." + extension)
+                            + "。当前仅接收 PDF、DOC、DOCX 三种格式，请转换后重新上传");
         }
         if (file.getSize() > MAX_FILE_SIZE) {
             throw new BizException(ErrorCode.FILE_TOO_LARGE,

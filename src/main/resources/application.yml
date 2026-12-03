@@ -34,8 +34,8 @@ lesson:
   ai:
     provider: mock
     mock:
-      min-delay-ms: 800
-      max-delay-ms: 2000
+      min-delay-ms: 3000
+      max-delay-ms: 4000
       fail-keyword: fail
 
 logging:
